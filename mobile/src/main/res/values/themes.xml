@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.MovifiMobile" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:statusBarColor">#FF0D0F14</item>
+        <item name="android:navigationBarColor">#FF0D0F14</item>
+        <item name="android:windowBackground">#FF0D0F14</item>
+    </style>
+</resources>
