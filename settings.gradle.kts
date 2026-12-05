@@ -25,5 +25,6 @@ rootProject.name = "Movifi"
 include(":core:model")
 include(":core:protocol")
 include(":core:database")
+include(":core:server")
 include(":mobile")
 include(":tv")

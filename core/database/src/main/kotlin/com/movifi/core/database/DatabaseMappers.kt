@@ -102,3 +102,13 @@ fun MediaTrackInfo.toEntity(): MediaTrackEntity = MediaTrackEntity(
     bitrateBps = bitrateBps,
     isDefault = isDefault
 )
+
+fun ExternalSubtitleInfo.toEntity(): ExternalSubtitleEntity = ExternalSubtitleEntity(
+    subtitleId = subtitleId,
+    mediaId = mediaId,
+    contentUri = contentUri,
+    fileName = fileName,
+    format = format.name,
+    language = language,
+    fileSizeBytes = fileSizeBytes
+)

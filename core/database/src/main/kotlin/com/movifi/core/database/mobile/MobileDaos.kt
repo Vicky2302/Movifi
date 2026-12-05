@@ -25,8 +25,28 @@ interface MobileLibraryDao {
     fun observeAllMediaWithDetails(): Flow<List<MediaItemWithDetails>>
 
     @Transaction
+    @Query("SELECT * FROM media_items ORDER BY added_at_epoch_ms DESC")
+    suspend fun getAllMediaWithDetails(): List<MediaItemWithDetails>
+
+    @Transaction
+    @Query("SELECT * FROM media_items WHERE is_available = 1 ORDER BY added_at_epoch_ms DESC")
+    suspend fun getAvailableMediaWithDetails(): List<MediaItemWithDetails>
+
+    @Query("SELECT * FROM media_items WHERE content_uri = :contentUri LIMIT 1")
+    suspend fun getMediaByContentUri(contentUri: String): MediaItemEntity?
+
+    @Transaction
     @Query("SELECT * FROM media_items WHERE media_id = :mediaId LIMIT 1")
     suspend fun getMediaWithDetails(mediaId: String): MediaItemWithDetails?
+
+    @Query("SELECT * FROM external_subtitles WHERE media_id = :mediaId AND subtitle_id = :subtitleId LIMIT 1")
+    suspend fun getExternalSubtitle(mediaId: String, subtitleId: String): ExternalSubtitleEntity?
+
+    @Query("UPDATE media_items SET is_available = :isAvailable WHERE media_id = :mediaId")
+    suspend fun updateAvailability(mediaId: String, isAvailable: Boolean)
+
+    @Query("UPDATE media_items SET is_available = 0 WHERE media_id IN (:mediaIds)")
+    suspend fun markMediaUnavailable(mediaIds: List<String>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMediaItem(item: MediaItemEntity)

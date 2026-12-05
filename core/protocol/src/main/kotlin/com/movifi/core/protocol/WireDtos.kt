@@ -74,6 +74,13 @@ data class MediaMetadataResponseDto(
 )
 
 @Serializable
+data class ErrorResponseDto(
+    val status: Int,
+    val errorCode: String,
+    val message: String
+)
+
+@Serializable
 enum class WsMessageType {
     COMMAND,
     TELEMETRY,
