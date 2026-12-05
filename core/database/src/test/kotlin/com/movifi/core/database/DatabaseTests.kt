@@ -273,6 +273,66 @@ class DatabaseTests {
         val tvHelper = MigrationTestHelper(instrumentation, TvDatabase::class.java)
         tvHelper.createDatabase("migration_test_tv.db", 1).use { db ->
             assertEquals(1, db.version)
+            db.execSQL(
+                """
+                INSERT INTO cache_sessions
+                (cache_key, server_id, media_id, etag, total_file_bytes, chunk_size_bytes, total_chunks, last_accessed_epoch_ms)
+                VALUES ('srv1:m1', 'srv1', 'm1', 'etag1', 21474836480, 8388608, 2560, 1000)
+                """.trimIndent()
+            )
         }
+        tvHelper.runMigrationsAndValidate("migration_test_tv.db", 2, true, TvDatabase.MIGRATION_1_2).use { migrated ->
+            assertEquals(2, migrated.version)
+            migrated.query("SELECT cache_mode, location_id FROM cache_sessions WHERE cache_key = 'srv1:m1'").use { cursor ->
+                assertEquals(true, cursor.moveToFirst())
+                assertEquals("PERSISTENT", cursor.getString(0))
+                assertEquals("internal", cursor.getString(1))
+            }
+        }
+    }
+
+    @Test
+    fun `DataStore preferences stores persist separate TV and Mobile settings`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val tvStore = TvBufferPreferencesStore(context)
+        val mobileStore = MobileStreamingPreferencesStore(context)
+
+        val updatedTv = tvStore.update { current ->
+            current.copy(
+                strategy = com.movifi.core.model.BufferStrategy.CUSTOM,
+                httpChunkConfig = com.movifi.core.model.HttpChunkConfig(chunkSizeBytes = 4 * 1024 * 1024, maxConcurrentDownloads = 3),
+                playbackDurations = com.movifi.core.model.PlaybackBufferDurations(
+                    initialBufferMs = 3_000L,
+                    forwardBufferMs = 50_000L,
+                    backBufferMs = 20_000L,
+                    rebufferResumeMs = 5_000L
+                ),
+                diskCache = com.movifi.core.model.DiskCacheAllocation(
+                    maxDiskCacheBytes = 512L * 1024L * 1024L,
+                    cacheMode = com.movifi.core.model.CacheMode.TEMPORARY,
+                    cacheLocationId = "external_primary"
+                )
+            )
+        }
+        val reloadedTv = TvBufferPreferencesStore(context).current()
+        assertEquals(updatedTv, reloadedTv)
+        assertEquals(4 * 1024 * 1024, reloadedTv.httpChunkConfig.chunkSizeBytes)
+        assertEquals(50_000L, reloadedTv.playbackDurations.forwardBufferMs)
+        assertEquals(com.movifi.core.model.CacheMode.TEMPORARY, reloadedTv.diskCache.cacheMode)
+
+        val updatedMobile = mobileStore.update { current ->
+            current.copy(
+                streamReadBufferBytes = 512 * 1024,
+                throttleOnSevereThermal = false,
+                lowBatteryThresholdPercent = 20
+            )
+        }
+        val reloadedMobile = MobileStreamingPreferencesStore(context).current()
+        assertEquals(updatedMobile, reloadedMobile)
+        assertEquals(512 * 1024, reloadedMobile.streamReadBufferBytes)
+        assertEquals(20, reloadedMobile.lowBatteryThresholdPercent)
+
+        tvStore.resetToDefault()
+        mobileStore.resetToDefault()
     }
 }

@@ -1,0 +1,329 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 2,
+    "identityHash": "b2ffb1c150b870195deb2848c2f25964",
+    "entities": [
+      {
+        "tableName": "paired_servers",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`server_id` TEXT NOT NULL, `server_name` TEXT NOT NULL, `last_host_ip` TEXT NOT NULL, `last_port` INTEGER NOT NULL, `session_token` TEXT NOT NULL, `paired_at_epoch_ms` INTEGER NOT NULL, `last_connected_epoch_ms` INTEGER NOT NULL, PRIMARY KEY(`server_id`))",
+        "fields": [
+          {
+            "fieldPath": "serverId",
+            "columnName": "server_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "serverName",
+            "columnName": "server_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastHostIp",
+            "columnName": "last_host_ip",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastPort",
+            "columnName": "last_port",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sessionToken",
+            "columnName": "session_token",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pairedAtEpochMs",
+            "columnName": "paired_at_epoch_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastConnectedEpochMs",
+            "columnName": "last_connected_epoch_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "server_id"
+          ]
+        }
+      },
+      {
+        "tableName": "cache_sessions",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`cache_key` TEXT NOT NULL, `server_id` TEXT NOT NULL, `media_id` TEXT NOT NULL, `etag` TEXT NOT NULL, `total_file_bytes` INTEGER NOT NULL, `chunk_size_bytes` INTEGER NOT NULL, `total_chunks` INTEGER NOT NULL, `last_accessed_epoch_ms` INTEGER NOT NULL, `cache_mode` TEXT NOT NULL DEFAULT 'PERSISTENT', `location_id` TEXT NOT NULL DEFAULT 'internal', PRIMARY KEY(`cache_key`))",
+        "fields": [
+          {
+            "fieldPath": "cacheKey",
+            "columnName": "cache_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "serverId",
+            "columnName": "server_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mediaId",
+            "columnName": "media_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "etag",
+            "columnName": "etag",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "totalFileBytes",
+            "columnName": "total_file_bytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "chunkSizeBytes",
+            "columnName": "chunk_size_bytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "totalChunks",
+            "columnName": "total_chunks",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastAccessedEpochMs",
+            "columnName": "last_accessed_epoch_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cacheMode",
+            "columnName": "cache_mode",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'PERSISTENT'"
+          },
+          {
+            "fieldPath": "locationId",
+            "columnName": "location_id",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'internal'"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "cache_key"
+          ]
+        }
+      },
+      {
+        "tableName": "cache_chunks",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`chunk_pk` TEXT NOT NULL, `cache_key` TEXT NOT NULL, `chunk_index` INTEGER NOT NULL, `byte_offset` INTEGER NOT NULL, `expected_bytes` INTEGER NOT NULL, `downloaded_bytes` INTEGER NOT NULL, `state` TEXT NOT NULL, `crc32` INTEGER, `last_read_epoch_ms` INTEGER NOT NULL, `consumed_at_epoch_ms` INTEGER, PRIMARY KEY(`chunk_pk`), FOREIGN KEY(`cache_key`) REFERENCES `cache_sessions`(`cache_key`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "chunkPk",
+            "columnName": "chunk_pk",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cacheKey",
+            "columnName": "cache_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "chunkIndex",
+            "columnName": "chunk_index",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "byteOffset",
+            "columnName": "byte_offset",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "expectedBytes",
+            "columnName": "expected_bytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "downloadedBytes",
+            "columnName": "downloaded_bytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "crc32",
+            "columnName": "crc32",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastReadEpochMs",
+            "columnName": "last_read_epoch_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "consumedAtEpochMs",
+            "columnName": "consumed_at_epoch_ms",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "chunk_pk"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_cache_chunks_cache_key_chunk_index",
+            "unique": true,
+            "columnNames": [
+              "cache_key",
+              "chunk_index"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_cache_chunks_cache_key_chunk_index` ON `${TABLE_NAME}` (`cache_key`, `chunk_index`)"
+          },
+          {
+            "name": "index_cache_chunks_state_consumed_at_epoch_ms_last_read_epoch_ms",
+            "unique": false,
+            "columnNames": [
+              "state",
+              "consumed_at_epoch_ms",
+              "last_read_epoch_ms"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_cache_chunks_state_consumed_at_epoch_ms_last_read_epoch_ms` ON `${TABLE_NAME}` (`state`, `consumed_at_epoch_ms`, `last_read_epoch_ms`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "cache_sessions",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "cache_key"
+            ],
+            "referencedColumns": [
+              "cache_key"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "resume_states",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`media_id` TEXT NOT NULL, `server_id` TEXT NOT NULL, `position_ms` INTEGER NOT NULL, `duration_ms` INTEGER NOT NULL, `playback_speed` REAL NOT NULL, `preferred_audio_track_id` TEXT, `preferred_subtitle_track_id` TEXT, `audio_delay_ms` INTEGER NOT NULL, `subtitle_delay_ms` INTEGER NOT NULL, `aspect_ratio_mode` TEXT NOT NULL, `preferred_engine` TEXT NOT NULL, `updated_at_epoch_ms` INTEGER NOT NULL, PRIMARY KEY(`media_id`))",
+        "fields": [
+          {
+            "fieldPath": "mediaId",
+            "columnName": "media_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "serverId",
+            "columnName": "server_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "positionMs",
+            "columnName": "position_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "durationMs",
+            "columnName": "duration_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "playbackSpeed",
+            "columnName": "playback_speed",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "preferredAudioTrackId",
+            "columnName": "preferred_audio_track_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "preferredSubtitleTrackId",
+            "columnName": "preferred_subtitle_track_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "audioDelayMs",
+            "columnName": "audio_delay_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "subtitleDelayMs",
+            "columnName": "subtitle_delay_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "aspectRatioMode",
+            "columnName": "aspect_ratio_mode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "preferredEngine",
+            "columnName": "preferred_engine",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtEpochMs",
+            "columnName": "updated_at_epoch_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "media_id"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'b2ffb1c150b870195deb2848c2f25964')"
+    ]
+  }
+}

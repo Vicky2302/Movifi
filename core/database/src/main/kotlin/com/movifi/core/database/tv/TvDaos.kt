@@ -31,20 +31,41 @@ interface TvCacheDao {
     @Query("SELECT * FROM cache_sessions ORDER BY last_accessed_epoch_ms ASC")
     suspend fun getAllSessionsOldestFirst(): List<CacheSessionEntity>
 
+    @Query("SELECT * FROM cache_sessions WHERE cache_mode = :cacheMode ORDER BY last_accessed_epoch_ms ASC")
+    suspend fun getSessionsByMode(cacheMode: String): List<CacheSessionEntity>
+
+    @Query("UPDATE cache_sessions SET last_accessed_epoch_ms = :lastAccessedEpochMs WHERE cache_key = :cacheKey")
+    suspend fun touchSession(cacheKey: String, lastAccessedEpochMs: Long)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSession(session: CacheSessionEntity)
 
     @Query("DELETE FROM cache_sessions WHERE cache_key = :cacheKey")
     suspend fun deleteSession(cacheKey: String)
 
+    @Query("DELETE FROM cache_sessions")
+    suspend fun clearAllSessions()
+
     @Query("SELECT * FROM cache_chunks WHERE cache_key = :cacheKey ORDER BY chunk_index ASC")
     suspend fun getChunksForSession(cacheKey: String): List<CacheChunkEntity>
+
+    @Query("SELECT * FROM cache_chunks")
+    suspend fun getAllChunks(): List<CacheChunkEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertChunk(chunk: CacheChunkEntity)
 
     @Query("DELETE FROM cache_chunks WHERE chunk_pk = :chunkPk")
     suspend fun deleteChunk(chunkPk: String)
+
+    @Query("DELETE FROM cache_chunks WHERE cache_key = :cacheKey AND chunk_index = :chunkIndex")
+    suspend fun deleteChunkByKey(cacheKey: String, chunkIndex: Int)
+
+    @Query("DELETE FROM cache_chunks WHERE cache_key = :cacheKey")
+    suspend fun deleteChunksForSession(cacheKey: String)
+
+    @Query("DELETE FROM cache_chunks")
+    suspend fun clearAllChunks()
 
     @Query("SELECT COALESCE(SUM(downloaded_bytes), 0) FROM cache_chunks WHERE state IN ('COMPLETE', 'PARTIAL')")
     suspend fun totalCachedBytes(): Long

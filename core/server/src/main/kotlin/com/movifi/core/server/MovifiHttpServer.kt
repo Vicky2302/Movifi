@@ -8,6 +8,8 @@ import com.movifi.core.protocol.LibraryResponseDto
 import com.movifi.core.protocol.LocalNetworkGuard
 import com.movifi.core.protocol.MediaMetadataResponseDto
 import com.movifi.core.protocol.MovifiProtocolConstants
+import com.movifi.core.protocol.PairRequestDto
+import com.movifi.core.protocol.PairRevokeRequestDto
 import com.movifi.core.protocol.SecurityTokens
 import com.movifi.core.protocol.ServerHealthDto
 import io.ktor.http.HttpHeaders
@@ -15,6 +17,8 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.call
+import io.ktor.server.application.createRouteScopedPlugin
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.cio.CIOApplicationEngine
@@ -22,11 +26,18 @@ import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.get
 import io.ktor.server.routing.head
+import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import io.ktor.server.websocket.WebSockets
+import io.ktor.server.websocket.webSocket
+import io.ktor.util.AttributeKey
+import io.ktor.websocket.CloseReason
+import io.ktor.websocket.close
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -53,7 +64,13 @@ class MovifiHttpServer(
     private val mediaSourceFactory: MediaSourceFactory,
     private val tokenValidator: SessionTokenValidator,
     private val healthProvider: ServerHealthProvider = ServerHealthProvider.Default,
-    private val diagnosticsSink: ServerDiagnosticsSink = ServerDiagnosticsSink.NoOp
+    private val diagnosticsSink: ServerDiagnosticsSink = ServerDiagnosticsSink.NoOp,
+    val pairingManager: PinPairingManager = PinPairingManager(
+        serverId = config.serverId,
+        serverName = config.serverName,
+        diagnosticsSink = diagnosticsSink
+    ),
+    val wsControlHub: MovifiWsControlHub = MovifiWsControlHub(diagnosticsSink)
 ) {
     private val lifecycleMutex = Mutex()
     private val activeStreamsAtomic = AtomicInteger(0)
@@ -110,7 +127,9 @@ class MovifiHttpServer(
                         val count = activeStreamsAtomic.decrementAndGet().coerceAtLeast(0)
                         _activeStreamCount.value = count
                     },
-                    logScope = scope
+                    logScope = scope,
+                    pairingManager = pairingManager,
+                    wsControlHub = wsControlHub
                 )
             }
 
@@ -174,7 +193,9 @@ internal fun Application.installMovifiStreamingModule(
     onStreamStarted: () -> Unit = {},
     onStreamFinished: () -> Unit = {},
     logScope: CoroutineScope? = null,
-    remoteAddressResolver: (ApplicationCall) -> String = { it.request.local.remoteAddress }
+    remoteAddressResolver: (ApplicationCall) -> String = { it.request.local.remoteAddress },
+    pairingManager: PinPairingManager = PinPairingManager(config.serverId, config.serverName, diagnosticsSink = diagnosticsSink),
+    wsControlHub: MovifiWsControlHub = MovifiWsControlHub(diagnosticsSink)
 ) {
     install(ContentNegotiation) {
         json(
@@ -184,59 +205,77 @@ internal fun Application.installMovifiStreamingModule(
             }
         )
     }
+    install(WebSockets) {
+        pingPeriodMillis = 5_000L
+        timeoutMillis = 15_000L
+        maxFrameSize = 1024L * 1024L
+        masking = false
+    }
 
-    suspend fun ApplicationCall.authorizeAndGuard(): Boolean {
-        if (config.enforceLocalNetworkOnly) {
-            val remoteAddress = remoteAddressResolver(this)
-            if (!LocalNetworkGuard.isLocalNetworkAddress(remoteAddress)) {
-                logScope?.launch {
-                    diagnosticsSink.record(
-                        DiagnosticSeverity.WARN,
-                        DiagnosticCategory.AUTH,
-                        "Rejected non-local HTTP request from $remoteAddress"
-                    )
-                }
-                respond(
-                    HttpStatusCode.Forbidden,
-                    ErrorResponseDto(
-                        status = HttpStatusCode.Forbidden.value,
-                        errorCode = "FORBIDDEN_NETWORK",
-                        message = "Access is restricted to local network interfaces"
-                    )
+    val authSessionAttr = AttributeKey<AuthenticatedSession>("movifi_auth_session")
+
+    suspend fun ApplicationCall.verifyLocalNetworkOnly(): Boolean {
+        if (!config.enforceLocalNetworkOnly) return true
+        val remoteAddress = remoteAddressResolver(this)
+        if (!LocalNetworkGuard.isLocalNetworkAddress(remoteAddress)) {
+            logScope?.launch {
+                diagnosticsSink.record(
+                    DiagnosticSeverity.WARN,
+                    DiagnosticCategory.AUTH,
+                    "Rejected non-local HTTP request from $remoteAddress"
                 )
-                return false
             }
-        }
-
-        if (config.requireAuth) {
-            val authHeader = request.headers[HttpHeaders.Authorization]
-            val bearerToken = authHeader
-                ?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }
-                ?.substring(7)
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-
-            val session = bearerToken?.let { tokenValidator.validateToken(it) }
-            if (session == null) {
-                logScope?.launch {
-                    diagnosticsSink.record(
-                        DiagnosticSeverity.WARN,
-                        DiagnosticCategory.AUTH,
-                        "Unauthorized HTTP request to ${request.local.uri}"
-                    )
-                }
-                respond(
-                    HttpStatusCode.Unauthorized,
-                    ErrorResponseDto(
-                        status = HttpStatusCode.Unauthorized.value,
-                        errorCode = "UNAUTHORIZED",
-                        message = "Valid Bearer session token is required"
-                    )
+            respond(
+                HttpStatusCode.Forbidden,
+                ErrorResponseDto(
+                    status = HttpStatusCode.Forbidden.value,
+                    errorCode = "FORBIDDEN_NETWORK",
+                    message = "Access is restricted to local network interfaces"
                 )
-                return false
-            }
+            )
+            return false
         }
         return true
+    }
+
+    suspend fun ApplicationCall.authorizeSession(): AuthenticatedSession? {
+        if (!verifyLocalNetworkOnly()) return null
+
+        if (!config.requireAuth) {
+            return AuthenticatedSession(deviceId = "test-anon", deviceName = "Anonymous")
+        }
+
+        val authHeader = request.headers[HttpHeaders.Authorization]
+        val bearerToken = authHeader
+            ?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }
+            ?.substring(7)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+
+        val session = bearerToken?.let { tokenValidator.validateToken(it) }
+        if (session == null) {
+            logScope?.launch {
+                diagnosticsSink.record(
+                    DiagnosticSeverity.WARN,
+                    DiagnosticCategory.AUTH,
+                    "Unauthorized HTTP request to ${request.local.uri}"
+                )
+            }
+            respond(
+                HttpStatusCode.Unauthorized,
+                ErrorResponseDto(
+                    status = HttpStatusCode.Unauthorized.value,
+                    errorCode = "UNAUTHORIZED",
+                    message = "Valid Bearer session token is required"
+                )
+            )
+            return null
+        }
+        return session
+    }
+
+    suspend fun ApplicationCall.authorizeAndGuard(): Boolean {
+        return authorizeSession() != null
     }
 
     suspend fun ApplicationCall.handleStreamRequest(isHead: Boolean) {
@@ -410,6 +449,34 @@ internal fun Application.installMovifiStreamingModule(
 
     routing {
         route(MovifiProtocolConstants.API_PREFIX) {
+            post("/pair/request") {
+                if (!call.verifyLocalNetworkOnly()) return@post
+                val req = runCatching { call.receive<PairRequestDto>() }.getOrNull()
+                if (req == null) {
+                    call.respond(
+                        HttpStatusCode.BadRequest,
+                        ErrorResponseDto(400, "INVALID_PAIR_PAYLOAD", "Invalid JSON pairing payload")
+                    )
+                    return@post
+                }
+                when (val outcome = pairingManager.verifyPinAndPair(req, remoteAddressResolver(call))) {
+                    is PinVerifyOutcome.Approved -> call.respond(HttpStatusCode.OK, outcome.response)
+                    is PinVerifyOutcome.Rejected -> call.respond(
+                        HttpStatusCode.fromValue(outcome.httpStatus),
+                        ErrorResponseDto(outcome.httpStatus, outcome.errorCode, outcome.message)
+                    )
+                }
+            }
+
+            post("/pair/revoke") {
+                val auth = call.authorizeSession() ?: return@post
+                val body = runCatching { call.receive<PairRevokeRequestDto>() }.getOrNull()
+                val targetId = body?.deviceId?.takeIf { SecurityTokens.isValidResourceId(it) } ?: auth.deviceId
+                pairingManager.revokeDevice(targetId)
+                wsControlHub.disconnectDevice(targetId, "Access revoked by server")
+                call.respond(HttpStatusCode.OK, mapOf("revoked" to targetId))
+            }
+
             get("/health") {
                 if (!call.authorizeAndGuard()) return@get
                 call.respond(
@@ -480,6 +547,31 @@ internal fun Application.installMovifiStreamingModule(
 
             get("/media/{mediaId}/subtitles/{subtitleId}") {
                 call.handleSubtitleRequest(isHead = false)
+            }
+        }
+
+        val wsAuthPlugin = createRouteScopedPlugin("MovifiWsAuth") {
+            onCall { call ->
+                val session = call.authorizeSession()
+                if (session != null) {
+                    call.attributes.put(authSessionAttr, session)
+                }
+            }
+        }
+
+        route(MovifiProtocolConstants.WS_CONTROL_PATH) {
+            install(wsAuthPlugin)
+            webSocket {
+                val session = call.attributes.getOrNull(authSessionAttr)
+                if (session == null) {
+                    close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "Unauthorized"))
+                    return@webSocket
+                }
+                wsControlHub.handleClientSession(
+                    auth = session,
+                    remoteIp = remoteAddressResolver(call),
+                    wsSession = this
+                )
             }
         }
     }

@@ -18,11 +18,31 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import com.movifi.core.client.MovifiApiClient
+import com.movifi.core.database.MobileStreamingPreferencesStore
+import com.movifi.core.diagnostics.AndroidDeviceHealthMonitor
+import com.movifi.core.diagnostics.AndroidNsdHelper
+import com.movifi.core.model.DiagnosticCategory
+import com.movifi.core.model.DiagnosticSeverity
+import com.movifi.core.model.RemoteCommand
+import com.movifi.core.model.TvTelemetrySnapshot
 import com.movifi.core.protocol.MovifiProtocolConstants
+import com.movifi.core.protocol.QrPairInviteDto
+import com.movifi.core.protocol.QrPairingPayload
+import com.movifi.core.protocol.ServerHealthDto
+import com.movifi.core.server.ActivePinChallengeState
+import com.movifi.core.server.ConnectedTvClient
 import com.movifi.core.server.MovifiHttpServer
+import com.movifi.core.server.MovifiWsControlHub
+import com.movifi.core.server.PairingDeviceRegistrar
+import com.movifi.core.server.PinPairingManager
 import com.movifi.core.server.SafMediaSourceFactory
 import com.movifi.core.server.ServerConfig
+import com.movifi.core.server.ServerHealthProvider
 import com.movifi.core.server.ServerState
+import com.movifi.core.server.UdpDiscoveryResponder
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import com.movifi.mobile.MainActivity
 import com.movifi.mobile.MobileAppGraph
 import kotlinx.coroutines.CoroutineScope
@@ -48,17 +68,41 @@ class MobileServerController(
     private val catalogProvider: RoomMediaCatalogProvider,
     private val tokenValidator: RoomSessionTokenValidator,
     private val diagnosticsSink: RoomServerDiagnosticsSink,
-    private val sourceFactory: SafMediaSourceFactory
+    private val sourceFactory: SafMediaSourceFactory,
+    private val pairingRegistrar: PairingDeviceRegistrar,
+    private val streamingPreferencesStore: MobileStreamingPreferencesStore? = null,
+    private val healthProvider: ServerHealthProvider = ServerHealthProvider.Default
 ) {
     private val mutex = Mutex()
+    private val serverId: String = MovifiMobileIdentity.getOrCreateServerId(context)
+    private val serverName: String = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Movifi Mobile" }
+
+    val pairingManager: PinPairingManager = PinPairingManager(
+        serverId = serverId,
+        serverName = serverName,
+        registrar = pairingRegistrar,
+        diagnosticsSink = diagnosticsSink
+    )
+    val wsControlHub: MovifiWsControlHub = MovifiWsControlHub(diagnosticsSink)
+
     private val _serverState = MutableStateFlow<ServerState>(ServerState.Stopped)
     private val _activeStreamCount = MutableStateFlow(0)
 
     val serverState: StateFlow<ServerState> = _serverState.asStateFlow()
     val activeStreamCount: StateFlow<Int> = _activeStreamCount.asStateFlow()
+    val pairingPinState: StateFlow<ActivePinChallengeState> = pairingManager.state
+    val connectedClients: StateFlow<List<ConnectedTvClient>> = wsControlHub.connectedClients
+    val activeTargetTvId: StateFlow<String?> = wsControlHub.activeTargetDeviceId
+    val telemetryByDevice: StateFlow<Map<String, TvTelemetrySnapshot>> = wsControlHub.telemetryByDevice
 
     @Volatile
     private var activeServer: MovifiHttpServer? = null
+    @Volatile
+    private var udpResponder: UdpDiscoveryResponder? = null
+    @Volatile
+    private var nsdHelper: AndroidNsdHelper? = null
+    @Volatile
+    private var serverStartedAtMs: Long = 0L
 
     private var observerScope: CoroutineScope? = null
 
@@ -70,19 +114,24 @@ class MobileServerController(
             }
             stopInternal()
 
-            val serverId = MovifiMobileIdentity.getOrCreateServerId(context)
-            val serverName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Movifi Mobile" }
+            val streamingPrefs = streamingPreferencesStore?.current()
+            val streamBufBytes = (streamingPrefs?.streamReadBufferBytes ?: ServerConfig.DEFAULT_STREAM_BUFFER_BYTES)
+                .coerceIn(ServerConfig.MIN_STREAM_BUFFER_BYTES, ServerConfig.MAX_STREAM_BUFFER_BYTES)
             val server = MovifiHttpServer(
                 config = ServerConfig(
                     host = "0.0.0.0",
                     port = port,
                     serverId = serverId,
-                    serverName = serverName
+                    serverName = serverName,
+                    streamBufferSizeBytes = streamBufBytes
                 ),
                 catalogProvider = catalogProvider,
                 mediaSourceFactory = sourceFactory,
                 tokenValidator = tokenValidator,
-                diagnosticsSink = diagnosticsSink
+                healthProvider = healthProvider,
+                diagnosticsSink = diagnosticsSink,
+                pairingManager = pairingManager,
+                wsControlHub = wsControlHub
             )
 
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -97,7 +146,44 @@ class MobileServerController(
             activeServer = server
             return try {
                 val running = server.start()
+                serverStartedAtMs = System.currentTimeMillis()
                 _serverState.value = running
+
+                val udp = UdpDiscoveryResponder(
+                    listenPort = MovifiProtocolConstants.UDP_DISCOVERY_PORT,
+                    serverId = serverId,
+                    serverName = serverName,
+                    httpPortProvider = { server.boundPort ?: running.port },
+                    hostIpProvider = {
+                        AndroidDeviceHealthMonitor.detectBestLocalInterface()?.second ?: "127.0.0.1"
+                    }
+                )
+                runCatching { udp.start() }.onFailure { err ->
+                    diagnosticsSink.record(
+                        DiagnosticSeverity.WARN,
+                        DiagnosticCategory.HOTSPOT,
+                        "UDP beacon bind skipped: ${err.message}"
+                    )
+                }
+                udpResponder = udp
+
+                val nsd = AndroidNsdHelper(context)
+                nsd.registerMobileServer(serverId, serverName, running.port)
+                nsdHelper = nsd
+
+                scope.launch {
+                    while (isActive) {
+                        val health = ServerHealthDto(
+                            serverId = serverId,
+                            serverName = serverName,
+                            uptimeMs = (System.currentTimeMillis() - serverStartedAtMs).coerceAtLeast(0L),
+                            activeStreamCount = _activeStreamCount.value,
+                            deviceHealth = healthProvider.snapshot()
+                        )
+                        wsControlHub.broadcastServerHealth(health)
+                        delay(5_000L)
+                    }
+                }
                 running
             } catch (t: Throwable) {
                 stopInternal()
@@ -105,6 +191,48 @@ class MobileServerController(
                 throw t
             }
         }
+
+    suspend fun generatePairingPin(): ActivePinChallengeState = pairingManager.generatePairingPin()
+
+    suspend fun revokeDevice(deviceId: String) {
+        pairingManager.revokeDevice(deviceId)
+        wsControlHub.disconnectDevice(deviceId, "Unpaired on Movifi Mobile")
+    }
+
+    fun selectTargetTv(deviceId: String?) {
+        wsControlHub.selectTargetTv(deviceId)
+    }
+
+    suspend fun sendRemoteCommand(command: RemoteCommand, targetDeviceId: String? = null): Result<String> {
+        return wsControlHub.sendCommand(command, targetDeviceId)
+    }
+
+    suspend fun pushQrPairingInvite(qrUriRaw: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = QrPairingPayload.parse(qrUriRaw)
+                ?: error("Invalid Movifi TV QR pairing code")
+            val running = (_serverState.value as? ServerState.Running) ?: startServer()
+            val localIp = AndroidDeviceHealthMonitor.detectBestLocalInterface()?.second
+                ?: error("No active local Wi-Fi or Hotspot IP address detected")
+            val pinState = pairingManager.generatePairingPin()
+            val pin = pinState.activePin ?: error("Failed to generate pairing PIN")
+            MovifiApiClient().use { client ->
+                client.sendQrInvite(
+                    tvIp = payload.tvIp,
+                    tvPort = payload.tvPort,
+                    invite = QrPairInviteDto(
+                        serverId = serverId,
+                        serverName = serverName,
+                        hostIp = localIp,
+                        httpPort = running.port,
+                        pin = pin,
+                        challenge = payload.challenge
+                    )
+                ).getOrThrow()
+            }
+            "Sent pairing confirmation request to ${payload.tvName} (${payload.tvIp}). Confirm on TV screen."
+        }
+    }
 
     suspend fun stopServer(gracePeriodMillis: Long = 500L, timeoutMillis: Long = 2_000L) = mutex.withLock {
         stopInternal(gracePeriodMillis, timeoutMillis)
@@ -114,6 +242,10 @@ class MobileServerController(
         gracePeriodMillis: Long = 500L,
         timeoutMillis: Long = 2_000L
     ) {
+        runCatching { udpResponder?.close() }
+        udpResponder = null
+        runCatching { nsdHelper?.close() }
+        nsdHelper = null
         val server = activeServer
         activeServer = null
         if (server != null) {

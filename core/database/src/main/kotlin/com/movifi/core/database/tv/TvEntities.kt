@@ -26,7 +26,9 @@ data class CacheSessionEntity(
     @ColumnInfo(name = "total_file_bytes") val totalFileBytes: Long,
     @ColumnInfo(name = "chunk_size_bytes") val chunkSizeBytes: Int,
     @ColumnInfo(name = "total_chunks") val totalChunks: Int,
-    @ColumnInfo(name = "last_accessed_epoch_ms") val lastAccessedEpochMs: Long
+    @ColumnInfo(name = "last_accessed_epoch_ms") val lastAccessedEpochMs: Long,
+    @ColumnInfo(name = "cache_mode", defaultValue = "PERSISTENT") val cacheMode: String = "PERSISTENT",
+    @ColumnInfo(name = "location_id", defaultValue = "internal") val locationId: String = "internal"
 )
 
 @Entity(

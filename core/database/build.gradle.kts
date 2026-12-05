@@ -44,6 +44,8 @@ dependencies {
     api(project(":core:model"))
     api(libs.androidx.room.runtime)
     api(libs.androidx.room.ktx)
+    api(libs.androidx.datastore.preferences)
+    implementation(libs.kotlinx.serialization.json)
     ksp(libs.androidx.room.compiler)
 
     testImplementation(libs.junit)

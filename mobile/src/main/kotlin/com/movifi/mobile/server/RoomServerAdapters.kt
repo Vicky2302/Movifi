@@ -4,6 +4,7 @@ import com.movifi.core.database.mobile.DiagnosticEventEntity
 import com.movifi.core.database.mobile.MobileDiagnosticsDao
 import com.movifi.core.database.mobile.MobileLibraryDao
 import com.movifi.core.database.mobile.MobilePairingDao
+import com.movifi.core.database.mobile.PairedDeviceEntity
 import com.movifi.core.database.toDomain
 import com.movifi.core.model.DiagnosticCategory
 import com.movifi.core.model.DiagnosticSeverity
@@ -12,6 +13,7 @@ import com.movifi.core.model.MediaItem
 import com.movifi.core.protocol.SecurityTokens
 import com.movifi.core.server.AuthenticatedSession
 import com.movifi.core.server.MediaCatalogProvider
+import com.movifi.core.server.PairingDeviceRegistrar
 import com.movifi.core.server.ServerDiagnosticsSink
 import com.movifi.core.server.SessionTokenValidator
 
@@ -66,5 +68,32 @@ class RoomServerDiagnosticsSink(
             )
         )
         diagnosticsDao.pruneOldEvents(maxRows = 1000)
+    }
+}
+
+class RoomPairingDeviceRegistrar(
+    private val pairingDao: MobilePairingDao
+) : PairingDeviceRegistrar {
+
+    override suspend fun registerPairedDevice(
+        deviceId: String,
+        deviceName: String,
+        sessionTokenHash: String,
+        pairedAtEpochMs: Long
+    ) {
+        pairingDao.upsertDevice(
+            PairedDeviceEntity(
+                deviceId = deviceId,
+                deviceName = deviceName,
+                sessionTokenHash = sessionTokenHash,
+                pairedAtEpochMs = pairedAtEpochMs,
+                lastSeenEpochMs = pairedAtEpochMs,
+                isRevoked = false
+            )
+        )
+    }
+
+    override suspend fun revokeDevice(deviceId: String) {
+        pairingDao.revokeDevice(deviceId)
     }
 }
